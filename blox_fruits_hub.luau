@@ -2281,9 +2281,46 @@ task.spawn(function()
 				tweenTo(CFrame.new(-2038, 70, -12551))
 			end
 		elseif Config.AutoRaid then
-			local mob = findEnemy(nil)
-			if mob then
-				local mR = mob:FindFirstChild("HumanoidRootPart")
+			local function getActiveRaidIsland()
+				local locs = workspace:FindFirstChild("_WorldOrigin") and workspace._WorldOrigin:FindFirstChild("Locations")
+				local raidMap = workspace.Map:FindFirstChild("RaidMap")
+				for i = 5, 1, -1 do
+					local name = "Island " .. i
+					local isl = (locs and locs:FindFirstChild(name)) or (raidMap and raidMap:FindFirstChild(name))
+					if isl then
+						local pos = isl:IsA("BasePart") and isl.Position or isl:GetPivot().Position
+						return isl, pos, i
+					end
+				end
+				return nil, nil, 0
+			end
+
+			local isl, islPos = getActiveRaidIsland()
+			if not isl or not islPos then
+				-- No raid island spawned yet: wait safely without flying away
+				continue
+			end
+
+			-- Only target alive mobs on THIS raid island (within 450 studs)
+			local raidMob = nil
+			local bestDist = math.huge
+			local enemies = workspace:FindFirstChild("Enemies")
+			if enemies then
+				for _, m in ipairs(enemies:GetChildren()) do
+					local mH = m:FindFirstChildOfClass("Humanoid")
+					local mR = m:FindFirstChild("HumanoidRootPart")
+					if mH and mH.Health > 0 and mR and (mR.Position - islPos).Magnitude <= 450 then
+						local d = (mR.Position - hrp.Position).Magnitude
+						if d < bestDist then
+							bestDist = d
+							raidMob = m
+						end
+					end
+				end
+			end
+
+			if raidMob then
+				local mR = raidMob:FindFirstChild("HumanoidRootPart")
 				if mR then
 					local hoverCF = CFrame.new(mR.Position + Vector3.new(0, 16, 0))
 					if (hoverCF.Position - hrp.Position).Magnitude > 16 then
@@ -2297,15 +2334,14 @@ task.spawn(function()
 					end
 				end
 			else
-				local raidMap = workspace.Map:FindFirstChild("RaidMap")
-				if raidMap then
-					for i = 5, 1, -1 do
-						local isl = raidMap:FindFirstChild("Island " .. i)
-						if isl then
-							tweenTo(isl:GetPivot() + Vector3.new(0, 45, 0))
-							break
-						end
-					end
+				-- No mobs alive yet on this raid island: hover safely above center and wait for spawn
+				local waitCF = CFrame.new(islPos + Vector3.new(0, 60, 0))
+				if (waitCF.Position - hrp.Position).Magnitude > 20 then
+					tweenTo(waitCF)
+				else
+					setAntiGravity(true)
+					hrp.CFrame = waitCF
+					hrp.AssemblyLinearVelocity = Vector3.zero
 				end
 			end
 		end
