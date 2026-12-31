@@ -86,6 +86,16 @@ pcall(function()
 	Window:SetBackgroundImageTransparency(0.35)
 end)
 
+local function styleScrollFrame(d)
+	if d:IsA("ScrollingFrame") then
+		d.ScrollBarThickness = 8
+		d.ScrollBarImageTransparency = 0
+		d.ScrollBarImageColor3 = Color3.fromHex("#7C8CFF")
+		d.ScrollingEnabled = true
+		d.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+	end
+end
+
 local function applyScrollbars()
 	local roots = {}
 	if gethui then pcall(function() table.insert(roots, gethui()) end) end
@@ -94,25 +104,20 @@ local function applyScrollbars()
 		local w = root:FindFirstChild(".WindUI") or root:FindFirstChild("WindUI")
 		if w then
 			for _, d in ipairs(w:GetDescendants()) do
-				if d:IsA("ScrollingFrame") then
-					d.ScrollBarThickness = 5
-					d.ScrollBarImageTransparency = 0.1
-					d.ScrollBarImageColor3 = Color3.fromHex("#7C8CFF")
-				end
+				styleScrollFrame(d)
 			end
-			connect(w.DescendantAdded, function(d)
-				if d:IsA("ScrollingFrame") then
-					d.ScrollBarThickness = 5
-					d.ScrollBarImageTransparency = 0.1
-					d.ScrollBarImageColor3 = Color3.fromHex("#7C8CFF")
-				end
-			end)
+			connect(w.DescendantAdded, styleScrollFrame)
 			break
 		end
 	end
 end
 
 task.delay(0.4, applyScrollbars)
+pcall(function()
+	Window:OnOpen(function()
+		task.defer(applyScrollbars)
+	end)
+end)
 
 pcall(function()
 	Window:SetToggleKey(Enum.KeyCode.RightShift)
@@ -1534,6 +1539,20 @@ TabMove:Slider({
 })
 
 TabMove:Toggle({
+	Title = "Walk on Water",
+	Desc = "Creates an invisible floor so you can walk across the ocean",
+	Icon = "waves",
+	Value = Config.WaterWalk,
+	Callback = function(v)
+		Config.WaterWalk = v
+		local plat = workspace:FindFirstChild("_BFWaterWalkPlat")
+		if not v and plat then
+			plat:Destroy()
+		end
+	end,
+})
+
+TabMove:Toggle({
 	Title = "Noclip",
 	Icon = "ghost",
 	Value = Config.Noclip,
@@ -1615,12 +1634,12 @@ btnStroke.Transparency = 0.15
 btnStroke.Parent = toggleBtn
 
 local badge = Instance.new("TextLabel")
-badge.Size = UDim2.fromOffset(18, 18)
-badge.Position = UDim2.new(1, -15, 1, -15)
+badge.Size = UDim2.fromOffset(22, 18)
+badge.Position = UDim2.new(1, -18, 1, -15)
 badge.BackgroundColor3 = Color3.fromHex("#7C8CFF")
-badge.Text = "I"
+badge.Text = "IH"
 badge.Font = Enum.Font.GothamBold
-badge.TextSize = 12
+badge.TextSize = 11
 badge.TextColor3 = Color3.new(1, 1, 1)
 badge.BorderSizePixel = 0
 badge.Parent = toggleBtn
@@ -1836,12 +1855,35 @@ task.spawn(function()
 end)
 
 -- Movement & Aimbot Loop
-connect(RunService.Heartbeat, function()
+addCleanup(function()
+	local plat = workspace:FindFirstChild("_BFWaterWalkPlat")
+	if plat then plat:Destroy() end
+end)
+
+connect(RunService.Heartbeat, function(dt)
 	local char, hrp, hum = getChar()
 	if not char or not hrp or not hum then return end
 
 	if Config.WalkSpeedEnabled then
 		hum.WalkSpeed = Config.WalkSpeed
+		if hum.MoveDirection.Magnitude > 0 and not activeTween then
+			local extraSpeed = math.max(0, Config.WalkSpeed - 16)
+			hrp.CFrame = hrp.CFrame + (hum.MoveDirection * (extraSpeed * math.min(dt, 0.1)))
+		end
+	end
+
+	if Config.WaterWalk then
+		local plat = workspace:FindFirstChild("_BFWaterWalkPlat")
+		if not plat then
+			plat = Instance.new("Part")
+			plat.Name = "_BFWaterWalkPlat"
+			plat.Anchored = true
+			plat.CanCollide = true
+			plat.Transparency = 1
+			plat.Size = Vector3.new(45, 1, 45)
+			plat.Parent = workspace
+		end
+		plat.CFrame = CFrame.new(hrp.Position.X, -3.5, hrp.Position.Z)
 	end
 	if Config.JumpPowerEnabled then
 		hum.UseJumpPower = true
