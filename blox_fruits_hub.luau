@@ -134,7 +134,7 @@ local Config = {
 	FastAttack = true,
 	BringMobs = true,
 	WeaponType = "Melee",
-	TweenSpeed = 200,
+	TweenSpeed = 175,
 	FarmHeight = 14,
 
 	-- Stats & Shop
@@ -244,15 +244,30 @@ addCleanup(stopTween)
 local function tweenTo(targetCF)
 	local _, hrp = getChar()
 	if not hrp then return end
-	local dist = (targetCF.Position - hrp.Position).Magnitude
+	local curPos = hrp.Position
+	local destPos = targetCF.Position
+	local dist = (destPos - curPos).Magnitude
 	if dist < 10 then
 		hrp.CFrame = targetCF
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		return
 	end
-	-- Do not restart tween if we are already tweening close to the same target
+
+	-- Safe Sky-Tween: never dip through the ocean on long horizontal trips
+	local horizDist = Vector3.new(destPos.X - curPos.X, 0, destPos.Z - curPos.Z).Magnitude
+	local waypointCF = targetCF
+	if destPos.Y > -500 and horizDist > 220 then
+		local safeY = math.max(destPos.Y, 260)
+		if curPos.Y < safeY - 30 then
+			waypointCF = CFrame.new(curPos.X, safeY, curPos.Z)
+		else
+			waypointCF = CFrame.new(destPos.X, safeY, destPos.Z)
+		end
+	end
+
+	-- Do not restart tween if we are already tweening close to the same waypoint
 	if activeTween and activeTween.PlaybackState == Enum.PlaybackState.Playing and tweenTarget then
-		if (tweenTarget.Position - targetCF.Position).Magnitude < 12 then
+		if (tweenTarget.Position - waypointCF.Position).Magnitude < 20 then
 			return activeTween
 		end
 	end
@@ -261,9 +276,10 @@ local function tweenTo(targetCF)
 		activeTween = nil
 	end
 	setAntiGravity(true)
-	tweenTarget = targetCF
-	local duration = math.clamp(dist / Config.TweenSpeed, 0.08, 30)
-	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = targetCF })
+	tweenTarget = waypointCF
+	local wpDist = (waypointCF.Position - curPos).Magnitude
+	local duration = math.clamp(wpDist / Config.TweenSpeed, 0.08, 45)
+	local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = waypointCF })
 	activeTween = tw
 	tw.Completed:Connect(function()
 		if activeTween == tw then
@@ -357,12 +373,15 @@ local function doFastAttack(includePlayers)
 	end
 end
 
--- Dynamic Quest Resolver (works for Sea 1, 2, 3)
+-- Dynamic Quest Resolver (works for Sea 1, 2, 3; skips underwater SubmergedQuest while above sea)
 local function getBestQuest()
 	local data = LocalPlayer:FindFirstChild("Data")
 	local myLvl = data and data:FindFirstChild("Level") and data.Level.Value or 1
 	local npcList = GuideModule and GuideModule.Data and GuideModule.Data.NPCList
 	if not npcList then return nil end
+
+	local _, hrp = getChar()
+	local inSubmerged = hrp ~= nil and hrp.Position.Y < -500
 
 	local best = nil
 	local bestReq = -1
@@ -377,7 +396,9 @@ local function getBestQuest()
 				end
 				if taskCount > 1 then
 					for _, npc in pairs(npcList) do
-						if npc.Levels and table.find(npc.Levels, req) then
+						local npcPos = npc.Position
+						local isUnderwater = npcPos and npcPos.Y < -500
+						if npc.Levels and table.find(npc.Levels, req) and (inSubmerged or not isUnderwater) then
 							bestReq = req
 							best = {
 								questKey = questKey,
@@ -385,7 +406,7 @@ local function getBestQuest()
 								enemyName = q.Name,
 								levelReq = req,
 								npcName = npc.NPCName,
-								npcPos = npc.Position,
+								npcPos = npcPos,
 							}
 						end
 					end
@@ -718,13 +739,23 @@ local function getBoatOwnerName(boat)
 	return "Unknown"
 end
 
+local function isEnemyShip(boat)
+	local n = boat.Name
+	return n:find("PirateBrigade") ~= nil
+		or n:find("PirateGrandBrigade") ~= nil
+		or n:find("MarineBrigade") ~= nil
+		or n:find("MarineGrandBrigade") ~= nil
+		or n:find("GhostShip") ~= nil
+		or n:find("HauntedShip") ~= nil
+end
+
 local function scanBoats()
 	table.clear(boatMap)
 	local labels = {}
 	local bf = workspace:FindFirstChild("Boats")
 	if bf then
 		for idx, b in ipairs(bf:GetChildren()) do
-			if b:IsA("Model") then
+			if b:IsA("Model") and not isEnemyShip(b) then
 				local owner = getBoatOwnerName(b)
 				local label = string.format("%s [%s] #%d", b.Name, owner, idx)
 				boatMap[label] = b
@@ -740,16 +771,23 @@ end
 
 local function getTargetBoat()
 	if Config.SelectedBoatLabel ~= "" and boatMap[Config.SelectedBoatLabel] and boatMap[Config.SelectedBoatLabel].Parent then
-		return boatMap[Config.SelectedBoatLabel]
+		if not isEnemyShip(boatMap[Config.SelectedBoatLabel]) then
+			return boatMap[Config.SelectedBoatLabel]
+		end
 	end
 	local bf = workspace:FindFirstChild("Boats")
 	if not bf then return nil end
 	for _, b in ipairs(bf:GetChildren()) do
-		if b:IsA("Model") and getBoatOwnerName(b) == LocalPlayer.Name then
+		if b:IsA("Model") and not isEnemyShip(b) and getBoatOwnerName(b) == LocalPlayer.Name then
 			return b
 		end
 	end
-	return bf:FindFirstChildOfClass("Model")
+	for _, b in ipairs(bf:GetChildren()) do
+		if b:IsA("Model") and not isEnemyShip(b) then
+			return b
+		end
+	end
+	return nil
 end
 
 local function boardBoat(boat)
